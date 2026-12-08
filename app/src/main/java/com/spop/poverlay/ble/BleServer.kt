@@ -1190,6 +1190,16 @@ class BleServer(
                 connectedDevices.add(device)
                 registeredServices.forEach { it.onConnected(device) }
                 logBleDebug("BLE connected: ${device.address}")
+                try {
+                    if (device.bondState == BluetoothDevice.BOND_NONE) {
+                        val bondStarted = device.createBond()
+                        logBleDebug("BLE bond requested: ${device.address} started=$bondStarted")
+                    }
+                } catch (e: SecurityException) {
+                    Timber.w(e, "Missing Bluetooth permission to request bond")
+                } catch (e: Exception) {
+                    Timber.w(e, "Failed to request BLE bond for ${device.address}")
+                }
                 
                 // Keep the existing advertising set alive if still advertising so Android does
                 // not rotate the BLE Random Private Address (which changes CoreBluetooth's UUID).

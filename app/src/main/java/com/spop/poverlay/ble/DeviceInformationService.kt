@@ -30,7 +30,7 @@ class DeviceInformationService(server: BleServer) : BaseBleService(server) {
                                 BluetoothGattCharacteristic(
                                         DeviceInformationConstants.SerialNumberUUID,
                                         BluetoothGattCharacteristic.PROPERTY_READ,
-                                        BluetoothGattCharacteristic.PERMISSION_READ
+                                        BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED
                                 )
                         )
                         addCharacteristic(
