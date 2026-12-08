@@ -353,4 +353,38 @@ class BleNotificationFlowTest {
         assertArrayEquals(byteArrayOf(1), ch.value)
         verify(exactly = 0) { gatt.notifyCharacteristicChanged(any(), any(), any()) }
     }
+
+    @Test
+    fun `advertising uses low latency and high tx power`() {
+        prepareAdvertising()
+        invoke("startAdvertising")
+        verify { anyConstructed<AdvertiseSettings.Builder>().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY) }
+        verify { anyConstructed<AdvertiseSettings.Builder>().setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH) }
+    }
+
+    @Test
+    fun `advertising failure schedules automatic retry`() = runBlocking {
+        prepareAdvertising()
+        invoke("startAdvertising")
+        val callback = get("advertisingCallback") as AdvertiseCallback
+        callback.onStartFailure(AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR)
+        val retryJob = get("advertisingRestartJob") as? Job
+        assertNotNull(retryJob)
+        assertFalse(retryJob!!.isCancelled)
+        retryJob.cancel()
+    }
+
+    @Test
+    fun `disconnect restarts advertising when inactive even if other devices remain connected`() = runBlocking {
+        prepareAdvertising()
+        val second = client("BB")
+        ble.onConnectionStateChange(device, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+        ble.onConnectionStateChange(second, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+        set("isAdvertising", false)
+        ble.onConnectionStateChange(device, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED)
+        val restartJob = get("advertisingRestartJob") as? Job
+        assertNotNull(restartJob)
+        assertFalse(restartJob!!.isCancelled)
+        restartJob.cancel()
+    }
 }

@@ -174,15 +174,16 @@ class BleServer(
     
     // Watchdog configuration
     companion object {
-        private const val WATCHDOG_INITIAL_DELAY_MS = 60_000L // 1 minute
-        private const val WATCHDOG_CHECK_INTERVAL_MS = 120_000L // 2 minutes
+        private const val WATCHDOG_INITIAL_DELAY_MS = 15_000L // 15 seconds
+        private const val WATCHDOG_CHECK_INTERVAL_MS = 15_000L // 15 seconds
+        private const val ADVERTISING_FAILURE_RETRY_DELAY_MS = 2_000L
         private const val SERVICE_ADD_TIMEOUT_MS = 2_000L
         private const val MAX_PENDING_NOTIFICATIONS = 64
         private const val NOTIFICATION_TIMEOUT_MS = 5_000L
-        
-        // Standard BLE sensors typically update at 1Hz. 
-        // We use a slight offset to avoid aliasing with sensor sampling rates.
-        private const val SENSOR_UPDATE_INTERVAL_MS = 1_000L
+        private const val IDLE_HEARTBEAT_INTERVAL_MS = 1_000L
+
+        // 4Hz update cadence for responsive power/cadence in Kinomap and trainers
+        private const val SENSOR_UPDATE_INTERVAL_MS = 250L
     }
     
     // Bluetooth adapter state receiver
@@ -1044,15 +1045,27 @@ class BleServer(
         try {
             val settings =
                     AdvertiseSettings.Builder()
-                        .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
-                        .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
-                            .setConnectable(true)
-                            .build()
+                        .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                        .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+                        .setConnectable(true)
+                        .build()
 
-            // Primary advertising data: keep it lean (just service UUIDs) to avoid 31-byte limit
+            // Primary advertising data: include service UUIDs AND device name when it fits
+            // within the 31-byte legacy BLE limit so CoreBluetooth/Kinomap see "Grupetto"
+            // immediately on the first advertisement without waiting for a scan response.
             val advDataBuilder = AdvertiseData.Builder()
             for (uuid in serviceUuids) {
                 advDataBuilder.addServiceUuid(uuid)
+            }
+            val adapterNameLen = try {
+                bluetoothManager.adapter?.name?.toByteArray(Charsets.UTF_8)?.size ?: 0
+            } catch (_: SecurityException) {
+                0
+            }
+            // 3 (flags) + 2 + 2*N (16-bit UUIDs) + 2 + nameLen <= 31
+            val estimatedAdvBytes = 3 + (2 + 2 * serviceUuids.size) + (2 + adapterNameLen)
+            if (adapterNameLen in 1..16 && estimatedAdvBytes <= 31) {
+                advDataBuilder.setIncludeDeviceName(true)
             }
 
             logBleDebug("BLE advertising UUIDs: ${serviceUuids.joinToString { it.uuid.toString() }}")
@@ -1141,6 +1154,8 @@ class BleServer(
                         if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
                             advertisingCallback = this
                             isAdvertising = true
+                        } else if (isServerStarted && isBluetoothReady()) {
+                            scheduleAdvertisingRestartWithDelay(ADVERTISING_FAILURE_RETRY_DELAY_MS)
                         }
                     }
                 }
@@ -1176,9 +1191,11 @@ class BleServer(
                 registeredServices.forEach { it.onConnected(device) }
                 logBleDebug("BLE connected: ${device.address}")
                 
-                // Restart advertising to allow additional clients to connect (support multiple connections)
+                // Keep the existing advertising set alive if still advertising so Android does
+                // not rotate the BLE Random Private Address (which changes CoreBluetooth's UUID).
+                // Only restart if advertising actually stopped.
                 if (!isAdvertising && isServerStarted) {
-                    Timber.i("Device connected, restarting advertising to allow more clients")
+                    Timber.i("Device connected and advertising inactive, restarting advertising")
                     scheduleAdvertisingRestart()
                 }
             }
@@ -1195,20 +1212,23 @@ class BleServer(
                 registeredServices.forEach { it.onDisconnected(device) }
                 logBleDebug("BLE disconnected: ${device.address}")
                 
-                // Restart advertising if no devices are connected anymore
-                if (!hasConnectedDevices() && !isAdvertising && isServerStarted) {
-                    Timber.i("Last device disconnected, restarting advertising")
+                // Keep the same advertising set if still active to preserve the BLE address across
+                // reconnects; restart immediately if advertising stopped (even if other devices remain).
+                if (!isAdvertising && isServerStarted) {
+                    Timber.i("Device disconnected and advertising inactive, restarting advertising")
                     scheduleAdvertisingRestart()
                 }
             }
         }
     }
 
-    private fun scheduleAdvertisingRestart() {
+    private fun scheduleAdvertisingRestart() = scheduleAdvertisingRestartWithDelay(500L)
+
+    private fun scheduleAdvertisingRestartWithDelay(delayMs: Long) {
         advertisingRestartJob?.cancel()
         val generation = gattServerGeneration
         advertisingRestartJob = launch {
-            delay(500)
+            delay(delayMs)
             synchronized(this@BleServer) {
                 if (generation == gattServerGeneration) startAdvertising()
             }
@@ -1383,9 +1403,10 @@ class BleServer(
             }
 
             launch {
+                var lastEmitTimeMs = 0L
+                var lastResistance = 0f
+                var lastIncline = 0f
                 while (isActive) {
-                    // Use a standard interval (~1Hz) to be consistent with typical clients.
-                    // The slight offset (e.g. 1003ms) prevents phase-locking/aliasing with incoming sensor data loops.
                     delay(SENSOR_UPDATE_INTERVAL_MS)
                     
                     val buffers =
@@ -1407,20 +1428,24 @@ class BleServer(
                                                     inclineBuffer.clear()
                                                 }
                             }
-                    buffers?.let { data ->
+                    val nowMs = timeProvider.elapsedRealtime()
+                    if (buffers != null) {
                         // Robust outlier filtering per metric, then light exponential smoothing
-                        val rCadence = robustAverage(data.cadence)
-                        val rSpeedMph = robustAverage(data.speed) // mph
+                        val rCadence = robustAverage(buffers.cadence)
+                        val rSpeedMph = robustAverage(buffers.speed) // mph
 
                         val sCadence = smoothCadence(rCadence)
                         // Power is already selected/averaged with the overlay. Never filter it a second time.
-                        val sPower = data.power.lastOrNull { it.isFinite() } ?: 0f
+                        val sPower = buffers.power.lastOrNull { it.isFinite() } ?: 0f
                         val sSpeedMph = smoothSpeed(rSpeedMph)
                         // Resistance is a discrete setting, already spike-filtered by the
                         // sensor interface. Averaging/smoothing invents intermediate levels
                         // (e.g. 99.7 for a received 100) and delays both increases and decreases.
-                        val resistance = data.resistance.lastOrNull { it.isFinite() } ?: 0f
-                        val incline = data.incline.lastOrNull { it.isFinite() } ?: 0f
+                        val resistance = buffers.resistance.lastOrNull { it.isFinite() } ?: 0f
+                        val incline = buffers.incline.lastOrNull { it.isFinite() } ?: 0f
+                        lastResistance = resistance
+                        lastIncline = incline
+                        lastEmitTimeMs = nowMs
 
                         // Convert mph -> km/h for wheel calculations
                         val sSpeedKmh = sSpeedMph * 1.60934f
@@ -1430,6 +1455,18 @@ class BleServer(
                         synchronized(this@BleServer) {
                             if (isActive) registeredServices.forEach {
                                 it.onSensorDataUpdated(sCadence, sPower, sSpeedMph, resistance, incline)
+                            }
+                        }
+                    } else if (nowMs - lastEmitTimeMs >= IDLE_HEARTBEAT_INTERVAL_MS) {
+                        val hasSubscribers = synchronized(notificationSubscriptions) {
+                            notificationSubscriptions.values.any { uuids -> uuids.any { it in telemetryUuids } }
+                        }
+                        if (hasSubscribers) {
+                            lastEmitTimeMs = nowMs
+                            synchronized(this@BleServer) {
+                                if (isActive) registeredServices.forEach {
+                                    it.onSensorDataUpdated(0f, 0f, 0f, lastResistance, lastIncline)
+                                }
                             }
                         }
                     }

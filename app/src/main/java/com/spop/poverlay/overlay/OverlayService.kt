@@ -34,6 +34,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.spop.poverlay.ConfigurationRepository
 import com.spop.poverlay.GrupettoApplication
+import com.spop.poverlay.ble.BleForegroundService
 import com.spop.poverlay.sensor.heartrate.HeartRateManager
 import com.spop.poverlay.MainActivity
 import com.spop.poverlay.R
@@ -455,8 +456,9 @@ class OverlayService : LifecycleEnabledService() {
 
         if (shouldRunBle) {
             bleServer.setDirConTransportEnabled(dirConEnabled)
-            bleServer.start()
+            BleForegroundService.start(this)
         } else {
+            BleForegroundService.stop(this)
             bleServer.stop()
             bleServer.setDirConTransportEnabled(dirConEnabled)
         }

@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
+import com.spop.poverlay.ble.BleForegroundService
 import com.spop.poverlay.overlay.OverlayService
 import com.spop.poverlay.releases.Release
 import com.spop.poverlay.releases.ReleaseChecker
@@ -89,6 +90,7 @@ class ConfigurationViewModel(
         app.bikeCalibration.setEnabled(false)
         app.sensorInterface.bikeControl?.stop()
         app.stopService(Intent(app, OverlayService::class.java))
+        BleForegroundService.stop(app)
         app.bleServer.stop()
         app.bleServer.stopDirConOnly()
         app.antPlusServer.stop()
@@ -425,10 +427,12 @@ class ConfigurationViewModel(
     private fun syncOutboundTransports() {
         if (isPreview) return
         val shouldRunBle = bleTxEnabled.value && hasBluetoothPermissions()
+        val app = getApplication<Application>()
         if (shouldRunBle) {
             bleServer.setDirConTransportEnabled(dirConEnabled.value)
-            bleServer.start()
+            BleForegroundService.start(app)
         } else {
+            BleForegroundService.stop(app)
             bleServer.stop()
             bleServer.setDirConTransportEnabled(dirConEnabled.value)
         }

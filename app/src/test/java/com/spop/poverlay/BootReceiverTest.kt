@@ -13,11 +13,13 @@ class BootReceiverTest {
     private val intent = mockk<Intent>()
     private val permission = mockk<(Context) -> Boolean>()
     private val start = mockk<(Context) -> Unit>(relaxed = true)
-    private val receiver = BootReceiver(permission, start)
+    private val startBle = mockk<(Context) -> Unit>(relaxed = true)
+    private val receiver = BootReceiver(permission, start, startBle)
 
     @Before fun setup() {
         every { context.getSharedPreferences(ConfigurationRepository.SharedPrefsName, Context.MODE_PRIVATE) } returns prefs
         every { prefs.getBoolean(ConfigurationRepository.Preferences.AutoStartOnBoot.key, false) } returns true
+        every { prefs.getBoolean(ConfigurationRepository.Preferences.BleTxEnabled.key, true) } returns true
         every { intent.action } returns Intent.ACTION_BOOT_COMPLETED
         every { permission(context) } returns true
     }
@@ -43,6 +45,7 @@ class BootReceiverTest {
         every { permission(context) } returns false
         receiver.onReceive(context, intent)
         verify { start wasNot Called }
+        verify(exactly = 1) { startBle(context) }
     }
 
     @Test fun `platform startup restrictions do not crash receiver`() {
