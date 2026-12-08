@@ -50,26 +50,30 @@ class PelotonBikePlusSensorInterface(val context: Context, controlSupported: Boo
     }
 
     private val combinedSensorState = flow {
-        try {
-            val binding = getV2Binder(context)
+        while (currentCoroutineContext().isActive) {
             try {
-                val sensor = BikePlusCombinedSensor(binding.binder, bikeControl::acceptSample)
-                activeSensor = sensor
+                val binding = getV2Binder(context)
                 try {
-                    sensor.start()
-                    emit(sensor)
-                    awaitCancellation()
+                    val sensor = BikePlusCombinedSensor(binding.binder, bikeControl::acceptSample)
+                    activeSensor = sensor
+                    try {
+                        sensor.start()
+                        emit(sensor)
+                        sensor.awaitStopped()
+                        Timber.w("Bike+ sensor poller stopped; rebinding in 2s")
+                    } finally {
+                        activeSensor = null
+                        sensor.stop()
+                    }
                 } finally {
-                    activeSensor = null
-                    sensor.stop()
+                    binding.close()
                 }
-            } finally {
-                binding.close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Failed to connect to bike sensor service; retrying in 2s")
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.w(e, "Failed to connect to bike sensor service")
+            delay(2_000L)
         }
     }.shareIn(this, SharingStarted.Lazily, 1)
     override val power: Flow<Float>

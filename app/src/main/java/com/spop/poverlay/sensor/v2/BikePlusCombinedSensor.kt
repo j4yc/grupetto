@@ -4,6 +4,7 @@ import android.os.IBinder
 import android.os.Parcel
 import com.spop.poverlay.sensor.readBikeCoreData
 import com.spop.poverlay.sensor.interfaces.SensorInterface
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -19,7 +20,7 @@ private const val READ_DELAY = 200L
  * While testing, the sensor would sometimes stop responding randomly, and this was a way to handle that
  * It is not a perfect solution, but it is better than nothing.
  */
-class ConsecutiveErrorCounter(private val limit: Int = 5) {
+class ConsecutiveErrorCounter(private val limit: Int = 15) {
     private var consecutiveErrors = 0
 
     fun increment() {
@@ -66,6 +67,11 @@ class BikePlusCombinedSensor(
 
     private val errorCounter = ConsecutiveErrorCounter()
     private var threadRunning = AtomicBoolean(false)
+    private val stoppedSignal = CompletableDeferred<Unit>()
+
+    suspend fun awaitStopped() {
+        stoppedSignal.await()
+    }
 
     fun start() {
         if (threadRunning.getAndSet(true)) return
@@ -116,6 +122,7 @@ class BikePlusCombinedSensor(
             } finally {
                 threadRunning.set(false)
                 onSample(null)
+                stoppedSignal.complete(Unit)
                 Timber.i("BikePlus polling thread stopped")
             }
         }
