@@ -12,7 +12,10 @@ import com.spop.poverlay.sensor.interfaces.DeviceType
 class FitnessMachineService(
     server: BleServer,
     private val deviceType: DeviceType = DeviceType.Bike,
-    private val control: com.spop.poverlay.control.BikeControl? = null
+    private val control: com.spop.poverlay.control.BikeControl? = null,
+    // Disable external BLE FTMS resistance/slope control (e.g. Kinomap virtual hills)
+    // while preserving wired DirCon ("dircon:*") and local on-bike Grupetto ERG control.
+    private val allowBleControl: Boolean = false
 ) : BaseBleService(server) {
 
     private val isTread = deviceType == DeviceType.Tread
@@ -74,8 +77,9 @@ class FitnessMachineService(
             FitnessMachineConstants.FeatureFlags.HeartRateMeasurementSupported
         }
 
-    // No control supported -> all target flags 0
-    val targetFlags = if (canControl) (1 shl 2) or (1 shl 3) or (1 shl 13) else 0
+    // Advertise read-only FTMS target flags over BLE when allowBleControl is false so apps like
+    // Kinomap stream power/cadence/speed without overriding Bike+ resistance.
+    val targetFlags = computeFtmsTargetFlags(canControl, allowBleControl)
 
         val payload = byteArrayOf(
             // Feature flags (uint32 LE)
@@ -142,10 +146,11 @@ class FitnessMachineService(
 
     fun handleControl(client: String, value: ByteArray): ByteArray = synchronized(server) {
         val opcode = value.firstOrNull()?.toInt()?.and(255) ?: 0
-        val reply = if (canControl) control!!.procedure(client, value)
-        else com.spop.poverlay.control.BikeControl.Reply(
-            if (value.size == 1 && opcode in listOf(0, 1, 7) ||
-                value.size == 2 && opcode == 8 && value[1].toInt() in 1..2) 1 else 2)
+        val reply = if (isFtmsControlAllowed(canControl, allowBleControl, client)) {
+            control!!.procedure(client, value)
+        } else {
+            com.spop.poverlay.control.BikeControl.Reply(disallowedFtmsControlResult(value))
+        }
         reply.status?.let { status ->
             machineStatusCharacteristic.value = status
             server.notifyDirConCharacteristicChanged(machineStatusCharacteristic)
@@ -262,6 +267,20 @@ class FitnessMachineService(
             for (device in connectedDevices) {
                 server.notifyCharacteristicChanged(device, trainingStatusCharacteristic, false)
             }
+        }
+    }
+
+    companion object {
+        internal fun computeFtmsTargetFlags(canControl: Boolean, allowBleControl: Boolean): Int =
+            if (canControl && allowBleControl) (1 shl 2) or (1 shl 3) or (1 shl 13) else 0
+
+        internal fun isFtmsControlAllowed(canControl: Boolean, allowBleControl: Boolean, client: String): Boolean =
+            canControl && (allowBleControl || client.startsWith("dircon:"))
+
+        internal fun disallowedFtmsControlResult(value: ByteArray): Int {
+            val opcode = value.firstOrNull()?.toInt()?.and(255) ?: 0
+            return if (value.size == 1 && opcode in listOf(0, 1, 7) ||
+                value.size == 2 && opcode == 8 && value[1].toInt() in 1..2) 1 else 2
         }
     }
 }
