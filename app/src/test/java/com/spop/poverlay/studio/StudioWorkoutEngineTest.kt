@@ -68,4 +68,24 @@ class StudioWorkoutEngineTest {
         assertFalse(engine.state.value.isWorkPhase)
         assertEquals(95, engine.state.value.targetWatts)
     }
+
+    @Test
+    fun `passive cycling power profile auto-detects rider even without HRM`() {
+        val engine = StudioWorkoutEngine(
+            prefs = null,
+            onApplyErg = { true },
+            onReleaseManual = {}
+        )
+        val noHrm = MacTelemetry(macConnected = false, hrConnected = false)
+
+        // 15s at ~90W without HRM -> auto-selects Wife profile (115W Z2)
+        repeat(15) { engine.tick(noHrm, livePowerW = 90f) }
+        assertEquals(StudioRider.Wife, engine.state.value.rider)
+        assertEquals(115, engine.state.value.z2Watts)
+
+        // 15s at ~165W without HRM -> auto-selects Jason profile (165W Z2)
+        repeat(15) { engine.tick(noHrm, livePowerW = 165f) }
+        assertEquals(StudioRider.Jason, engine.state.value.rider)
+        assertEquals(165, engine.state.value.z2Watts)
+    }
 }

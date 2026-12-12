@@ -121,11 +121,15 @@ class BleForegroundService : LifecycleEnabledService() {
             macTelemetryClient = telemetry
             studioWorkoutEngine = engine
             studioDrawerOverlay = overlay
+            var latestPowerW = 0f
+            serviceScope.launch {
+                app.sensorInterface.power.collect { latestPowerW = it }
+            }
             workoutTickJob?.cancel()
             workoutTickJob = serviceScope.launch {
                 while (isActive) {
                     delay(1000L)
-                    engine.tick(telemetry.telemetry.value)
+                    engine.tick(telemetry.telemetry.value, latestPowerW)
                 }
             }
         }

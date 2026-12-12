@@ -60,6 +60,7 @@ class StudioWorkoutEngine(
     private var phaseElapsedSec = 0
     private var aboveCeilingConsecutiveSec = 0
     private var lastGuardrailStepAtSec = -999
+    private val recentManualWatts = ArrayDeque<Float>()
 
     private fun defaultZ2(rider: StudioRider) = if (rider == StudioRider.Jason) 165 else 115
     private fun defaultHiitWork(rider: StudioRider) = if (rider == StudioRider.Jason) 225 else 165
@@ -224,14 +225,31 @@ class StudioWorkoutEngine(
         persistCurrentRider(next)
     }
 
-    /** Called once per second with live Mac telemetry. */
-    fun tick(telemetry: MacTelemetry) {
+    /** Called once per second with live Mac telemetry and live Bike+ watts. */
+    fun tick(telemetry: MacTelemetry, livePowerW: Float = 0f) {
         val cur = _state.value
 
-        // Auto-detect Jason when HRM200:732002 is streaming and user hasn't manually overridden rider
+        // Auto-detect rider while in Manual mode (unless manually overridden):
+        // 1. Instant certainty: Jason's locked HRM200:732002 strap streaming -> Jason
+        // 2. Cycling profile heuristic: 15s rolling active power average (>=140W -> Jason, 55..110W -> Wife)
         if (cur.mode == StudioWorkoutMode.Manual && !cur.riderManuallySelected) {
-            if (telemetry.hrConnected && cur.rider != StudioRider.Jason) {
-                selectRider(StudioRider.Jason, manual = false)
+            if (telemetry.hrConnected) {
+                if (cur.rider != StudioRider.Jason) selectRider(StudioRider.Jason, manual = false)
+                return
+            }
+            if (livePowerW >= 40f) {
+                recentManualWatts.addLast(livePowerW)
+                while (recentManualWatts.size > 15) recentManualWatts.removeFirst()
+                if (recentManualWatts.size >= 15) {
+                    val avgW = recentManualWatts.average()
+                    if (avgW >= 140.0 && cur.rider != StudioRider.Jason) {
+                        selectRider(StudioRider.Jason, manual = false)
+                    } else if (avgW in 55.0..110.0 && cur.rider != StudioRider.Wife) {
+                        selectRider(StudioRider.Wife, manual = false)
+                    }
+                }
+            } else if (livePowerW < 10f && recentManualWatts.isNotEmpty()) {
+                recentManualWatts.clear()
             }
             return
         }

@@ -16,13 +16,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -50,22 +47,21 @@ import com.spop.poverlay.sensor.interfaces.SensorInterface
 import com.spop.poverlay.util.disableAnimations
 import kotlinx.coroutines.flow.StateFlow
 import timber.log.Timber
-import kotlin.math.roundToInt
 
-private val BgSurface = Color(0xEC0F141D)
-private val BgTile = Color(0xFF1A2230)
-private val BorderSubtle = Color(0x33FFFFFF)
+private val BgSurface = Color(0xE00D1117)
+private val BgControl = Color(0x22FFFFFF)
+private val BorderHairline = Color(0x24FFFFFF)
 private val TextPrimary = Color(0xFFF8FAFC)
-private val TextSecondary = Color(0xFF94A3B8)
+private val TextMuted = Color(0xFF94A3B8)
 private val Emerald = Color(0xFF10B981)
 private val Amber = Color(0xFFF59E0B)
 private val Coral = Color(0xFFEF4444)
 private val Sky = Color(0xFF38BDF8)
 
 /**
- * Slim left-edge swipeable Android overlay (<= 1 cm when collapsed) docked vertically centered
- * on the Peloton Bike+ screen. Displays live Mac StudioCardioLab telemetry (ECG HR, DFA a1, Pw:Hr)
- * and drives Zone 2 / Norwegian 4x4 ERG directly via BikeControl with zero Mac desktop clutter.
+ * Ultra-minimalist left-edge swipeable Android overlay (<= 1 cm collapsed) docked vertically
+ * centered on the Peloton Bike+ screen. Works identically with or without a Bluetooth HRM;
+ * quietly reveals live HR / DFA a1 only when present.
  */
 class StudioDrawerOverlay(
     private val context: Context,
@@ -111,8 +107,7 @@ class StudioDrawerOverlay(
             setViewTreeSavedStateRegistryOwner(savedStateOwner)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(lifecycleOwner))
             setContent {
-                StudioDrawerRoot(
-                    sensorInterface = sensorInterface,
+                MinimalStudioDrawer(
                     telemetryFlow = telemetryFlow,
                     engine = engine
                 )
@@ -141,358 +136,204 @@ class StudioDrawerOverlay(
 }
 
 @Composable
-private fun StudioDrawerRoot(
-    sensorInterface: SensorInterface,
+private fun MinimalStudioDrawer(
     telemetryFlow: StateFlow<MacTelemetry>,
     engine: StudioWorkoutEngine
 ) {
     var expanded by remember { mutableStateOf(false) }
     val telemetry by telemetryFlow.collectAsState()
     val workout by engine.state.collectAsState()
-    val power by sensorInterface.power.collectAsState(initial = 0f)
-    val cadence by sensorInterface.cadence.collectAsState(initial = 0f)
-    val resistance by sensorInterface.resistance.collectAsState(initial = 0f)
 
     val accentColor by animateColorAsState(
         targetValue = when {
             workout.mode == StudioWorkoutMode.Zone2 -> Emerald
             workout.mode == StudioWorkoutMode.Norwegian4x4 && workout.isWorkPhase -> Coral
             workout.mode == StudioWorkoutMode.Norwegian4x4 -> Sky
-            telemetry.hrConnected -> Emerald.copy(alpha = 0.7f)
             else -> Color(0xFF64748B)
         },
         label = "accent"
     )
 
     if (!expanded) {
-        // Slim <= 1 cm left-edge swipe handle (26dp wide x 136dp tall)
+        // Slim <= 1 cm left-edge handle (24dp wide x 116dp tall, ~7 mm on Bike+ 24" screen)
         var dragAccum by remember { mutableFloatStateOf(0f) }
+        val handleShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
         Box(
             modifier = Modifier
-                .width(26.dp)
-                .height(136.dp)
-                .clip(RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
-                .background(Color(0xD90F141D))
-                .border(1.dp, BorderSubtle, RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
+                .width(24.dp)
+                .height(116.dp)
+                .clip(handleShape)
+                .background(BgSurface)
+                .border(1.dp, BorderHairline, handleShape)
                 .clickable { expanded = true }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccum = 0f },
                         onHorizontalDrag = { _, dragAmount ->
                             dragAccum += dragAmount
-                            if (dragAccum > 24f) {
-                                expanded = true
-                            }
+                            if (dragAccum > 20f) expanded = true
                         }
                     )
                 },
             contentAlignment = Alignment.Center
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accentColor)
-                )
-                Text(
-                    text = "›",
-                    color = TextSecondary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accentColor)
+            )
         }
     } else {
+        // Compact, minimalist contextual drawer (244dp wide, swipe left or tap ‹ to close)
         var dragAccum by remember { mutableFloatStateOf(0f) }
+        val drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
         Column(
             modifier = Modifier
-                .width(356.dp)
-                .clip(RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp))
+                .width(244.dp)
+                .clip(drawerShape)
                 .background(BgSurface)
-                .border(1.dp, BorderSubtle, RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp))
+                .border(1.dp, BorderHairline, drawerShape)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragAccum = 0f },
                         onHorizontalDrag = { _, dragAmount ->
                             dragAccum += dragAmount
-                            if (dragAccum < -40f) {
-                                expanded = false
-                            }
+                            if (dragAccum < -36f) expanded = false
                         }
                     )
                 }
-                .padding(16.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header + connection dots + collapse button
+            // Minimal header: auto-detected rider (tap to switch when idle) + collapse
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                    )
-                    Text(
-                        text = "STUDIO LAB",
-                        color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    StatusPill("Mac", telemetry.macConnected)
-                    StatusPill("HRM", telemetry.hrConnected)
-                }
-                Box(
+                Text(
+                    text = workout.rider.label,
+                    color = TextMuted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BgTile)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = workout.mode == StudioWorkoutMode.Manual) {
+                            val next = if (workout.rider == StudioRider.Jason) StudioRider.Wife else StudioRider.Jason
+                            engine.selectRider(next, manual = true)
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = "‹",
+                    color = TextMuted,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { expanded = false }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("‹", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Live Telemetry Grid (2x2)
-            val dfaColor = when {
-                telemetry.dfaAlpha1 == null -> TextSecondary
-                telemetry.dfaAlpha1!! >= 0.75 -> Emerald
-                telemetry.dfaAlpha1!! >= 0.65 -> Amber
-                else -> Coral
-            }
-            val dfaText = telemetry.dfaAlpha1?.let { String.format("%.2f", it) } ?: "—"
-            val hrText = if (telemetry.hrBpm > 0) "${telemetry.hrBpm}" else "—"
-            val decoupSub = telemetry.pwHrDecouplingPct?.let { String.format("Pw:Hr %.1f%%", it) }
-                ?: "Res ${resistance.roundToInt()}"
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MetricTile(
-                    label = "ECG HR",
-                    value = hrText,
-                    unit = "bpm",
-                    valueColor = if (telemetry.hrBpm > 0) TextPrimary else TextSecondary,
-                    modifier = Modifier.weight(1f)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 )
-                MetricTile(
-                    label = "DFA α1",
-                    value = dfaText,
-                    unit = when {
-                        telemetry.dfaAlpha1 == null -> "2m win"
-                        telemetry.dfaAlpha1!! >= 0.75 -> "Z2 ✓"
-                        telemetry.dfaAlpha1!! >= 0.65 -> "LT1"
-                        else -> "HIIT"
-                    },
-                    valueColor = dfaColor,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MetricTile(
-                    label = "POWER",
-                    value = "${power.roundToInt()}",
-                    unit = if (workout.mode != StudioWorkoutMode.Manual) "W / ${workout.targetWatts}W" else "W",
-                    valueColor = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                MetricTile(
-                    label = "CADENCE",
-                    value = "${cadence.roundToInt()}",
-                    unit = "rpm · $decoupSub",
-                    valueColor = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Rider Switcher
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StudioRider.values().forEach { rider ->
-                    val selected = workout.rider == rider
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) accentColor.copy(alpha = 0.24f) else BgTile)
-                            .border(
-                                1.dp,
-                                if (selected) accentColor else BorderSubtle,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable(enabled = workout.mode == StudioWorkoutMode.Manual) {
-                                engine.selectRider(rider, manual = true)
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = rider.label,
-                            color = if (selected) TextPrimary else TextSecondary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
             }
 
             if (workout.mode == StudioWorkoutMode.Manual) {
-                // Zone 2 Card
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(BgTile)
-                        .border(1.dp, Emerald.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                MinimalWorkoutRow(
+                    title = "Zone 2",
+                    watts = workout.z2Watts,
+                    accent = Emerald,
+                    onMinus = { engine.nudgeWatts(-5) },
+                    onPlus = { engine.nudgeWatts(+5) },
+                    onStart = { engine.startZone2() }
+                )
+                MinimalWorkoutRow(
+                    title = "4×4",
+                    watts = workout.hiitWorkWatts,
+                    accent = Coral,
+                    onMinus = { engine.nudgeHiitWorkWatts(-5) },
+                    onPlus = { engine.nudgeHiitWorkWatts(+5) },
+                    onStart = { engine.startNorwegian4x4() }
+                )
+            } else {
+                // Active mode: phase + timer, wattage nudge, optional live HR/a1 line only if available
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text(
+                        text = workout.phaseLabel,
+                        color = accentColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = formatMmSs(workout.phaseRemainingSec),
+                        color = TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MinimalStepButton("−") { engine.nudgeWatts(-5) }
+                    Text(
+                        text = "${workout.targetWatts} W",
+                        color = TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    MinimalStepButton("+") { engine.nudgeWatts(+5) }
+                }
+
+                // Contextual physiology line ONLY when live HRM/DFA data is actually streaming
+                val hasHr = telemetry.hrBpm > 0
+                val dfa = telemetry.dfaAlpha1
+                if (hasHr || dfa != null) {
+                    val dfaColor = when {
+                        dfa == null -> TextMuted
+                        dfa >= 0.75 -> Emerald
+                        dfa >= 0.65 -> Amber
+                        else -> Coral
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Zone 2 · ${workout.z2DurationMin}m", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (workout.z2GuardrailEnabled) Emerald.copy(alpha = 0.22f) else Color(0xFF283244))
-                                .clickable { engine.toggleGuardrail() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
+                        Text(
+                            text = if (hasHr) "${telemetry.hrBpm} bpm" else "",
+                            color = TextMuted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (dfa != null) {
                             Text(
-                                text = if (workout.z2GuardrailEnabled) "LT1 Guard ON" else "Guard OFF",
-                                color = if (workout.z2GuardrailEnabled) Emerald else TextSecondary,
-                                fontSize = 11.sp,
+                                text = String.format("α1 %.2f", dfa),
+                                color = dfaColor,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        NudgeButton("−5W") { engine.nudgeWatts(-5) }
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text("${workout.z2Watts} W", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        }
-                        NudgeButton("+5W") { engine.nudgeWatts(+5) }
-                    }
-                    ActionButton("Start Zone 2 ERG", Emerald) { engine.startZone2() }
                 }
 
-                // Norwegian 4x4 Card
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(BgTile)
-                        .border(1.dp, Coral.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Norwegian 4×4", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("4×(4m / 3m)", color = TextSecondary, fontSize = 12.sp)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        NudgeButton("−5W") { engine.nudgeHiitWorkWatts(-5) }
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text("${workout.hiitWorkWatts} W work", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    if (workout.mode == StudioWorkoutMode.Norwegian4x4) {
+                        MinimalActionPill("Skip", BgControl, TextPrimary, Modifier.weight(1f)) {
+                            engine.skipPhase()
                         }
-                        NudgeButton("+5W") { engine.nudgeHiitWorkWatts(+5) }
                     }
-                    ActionButton("Start 4×4 ERG", Coral) { engine.startNorwegian4x4() }
-                }
-            } else {
-                // Active Workout Panel
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accentColor.copy(alpha = 0.16f))
-                        .border(1.dp, accentColor, RoundedCornerShape(14.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = workout.phaseLabel.uppercase(),
-                            color = accentColor,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp
-                        )
-                        Text(
-                            text = formatMmSs(workout.phaseRemainingSec),
-                            color = TextPrimary,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    workout.guardrailNotice?.let {
-                        Text(it, color = Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        NudgeButton("−5W") { engine.nudgeWatts(-5) }
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "${workout.targetWatts} W ERG",
-                                color = TextPrimary,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        NudgeButton("+5W") { engine.nudgeWatts(+5) }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (workout.mode == StudioWorkoutMode.Norwegian4x4) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                ActionButton("Skip ›", Color(0xFF334155)) { engine.skipPhase() }
-                            }
-                        }
-                        Box(modifier = Modifier.weight(1f)) {
-                            ActionButton("End · Manual", Color(0xFF475569)) { engine.stopWorkout() }
-                        }
+                    MinimalActionPill("Stop", BgControl, TextPrimary, Modifier.weight(1f)) {
+                        engine.stopWorkout()
                     }
                 }
             }
@@ -501,74 +342,75 @@ private fun StudioDrawerRoot(
 }
 
 @Composable
-private fun StatusPill(label: String, ok: Boolean) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(BgTile)
-            .padding(horizontal = 6.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(if (ok) Emerald else Color(0xFF475569))
-        )
-        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun MetricTile(
-    label: String,
-    value: String,
-    unit: String,
-    valueColor: Color,
-    modifier: Modifier = Modifier
+private fun MinimalWorkoutRow(
+    title: String,
+    watts: Int,
+    accent: Color,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    onStart: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(BgTile)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
-        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(value, color = valueColor, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text(unit, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(bottom = 3.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accent)
+                    .clickable(onClick = onStart)
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                Text("Start", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MinimalStepButton("−", onMinus)
+            Text("$watts W", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            MinimalStepButton("+", onPlus)
         }
     }
 }
 
 @Composable
-private fun NudgeButton(label: String, onClick: () -> Unit) {
+private fun MinimalStepButton(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF283244))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .width(44.dp)
+            .height(34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(BgControl)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 @Composable
-private fun ActionButton(label: String, bg: Color, onClick: () -> Unit) {
+private fun MinimalActionPill(
+    label: String,
+    bg: Color,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(vertical = 11.dp),
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
