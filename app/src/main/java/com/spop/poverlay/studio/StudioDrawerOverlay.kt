@@ -221,7 +221,7 @@ private fun MinimalStudioDrawer(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = workout.mode == StudioWorkoutMode.Manual) {
-                            val next = if (workout.rider == StudioRider.Jason) StudioRider.Wife else StudioRider.Jason
+                            val next = if (workout.rider == StudioRider.Jason) StudioRider.Mason else StudioRider.Jason
                             engine.selectRider(next, manual = true)
                         }
                         .padding(horizontal = 4.dp, vertical = 2.dp)

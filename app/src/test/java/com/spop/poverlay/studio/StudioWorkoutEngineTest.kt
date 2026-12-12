@@ -78,9 +78,9 @@ class StudioWorkoutEngineTest {
         )
         val noHrm = MacTelemetry(macConnected = false, hrConnected = false)
 
-        // 15s at ~90W without HRM -> auto-selects Wife profile (115W Z2)
+        // 15s at ~90W without HRM -> auto-selects Mason profile (115W Z2)
         repeat(15) { engine.tick(noHrm, livePowerW = 90f) }
-        assertEquals(StudioRider.Wife, engine.state.value.rider)
+        assertEquals(StudioRider.Mason, engine.state.value.rider)
         assertEquals(115, engine.state.value.z2Watts)
 
         // 15s at ~165W without HRM -> auto-selects Jason profile (165W Z2)

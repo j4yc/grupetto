@@ -17,6 +17,7 @@ import com.spop.poverlay.ConfigurationRepository
 import com.spop.poverlay.GrupettoApplication
 import com.spop.poverlay.MainActivity
 import com.spop.poverlay.R
+import com.spop.poverlay.overlay.OverlayService
 import com.spop.poverlay.studio.MacTelemetryClient
 import com.spop.poverlay.studio.StudioDrawerOverlay
 import com.spop.poverlay.studio.StudioWorkoutEngine
@@ -101,6 +102,8 @@ class BleForegroundService : LifecycleEnabledService() {
     private fun startStudioDrawer() {
         val app = application as GrupettoApplication
         if (app.emulatedModel != null) return
+        // Ensure legacy Grupetto overlay bar stays off; only our minimalist Studio Drawer runs.
+        runCatching { stopService(Intent(this, OverlayService::class.java)) }
         if (studioDrawerOverlay == null) {
             val prefs = getSharedPreferences(ConfigurationRepository.SharedPrefsName, MODE_PRIVATE)
             val telemetry = MacTelemetryClient(serviceScope).also { it.start() }

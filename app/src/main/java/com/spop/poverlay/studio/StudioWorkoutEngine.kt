@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class StudioRider(val label: String, val key: String) {
     Jason("Jason", "jason"),
-    Wife("Wife", "wife")
+    Mason("Mason", "mason")
 }
 
 enum class StudioWorkoutMode {
@@ -244,8 +244,8 @@ class StudioWorkoutEngine(
                     val avgW = recentManualWatts.average()
                     if (avgW >= 140.0 && cur.rider != StudioRider.Jason) {
                         selectRider(StudioRider.Jason, manual = false)
-                    } else if (avgW in 55.0..110.0 && cur.rider != StudioRider.Wife) {
-                        selectRider(StudioRider.Wife, manual = false)
+                    } else if (avgW in 55.0..110.0 && cur.rider != StudioRider.Mason) {
+                        selectRider(StudioRider.Mason, manual = false)
                     }
                 }
             } else if (livePowerW < 10f && recentManualWatts.isNotEmpty()) {
