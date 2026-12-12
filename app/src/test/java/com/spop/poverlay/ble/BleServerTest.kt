@@ -343,6 +343,37 @@ class BleServerTest {
             }
         } finally { bleServer.coroutineContext.cancel(); packets.close() }
     }
+
+    @Test
+    fun `onServiceAdded backfills devices that connected before GATT registration completed`() {
+        every { context.applicationContext } returns context
+        every { context.getSystemService(any<String>()) } returns mockk<android.net.nsd.NsdManager>(relaxed = true)
+        val device = mockk<android.bluetooth.BluetoothDevice>(relaxed = true)
+        every { device.address } returns "1C:F6:4C:3F:2D:9D"
+        every { device.bondState } returns android.bluetooth.BluetoothDevice.BOND_BONDED
+        val uuid = FitnessMachineConstants.ServiceUUID
+        val gattService = mockk<android.bluetooth.BluetoothGattService>(relaxed = true)
+        every { gattService.uuid } returns uuid
+        val service = mockk<BaseBleService>(relaxed = true)
+        every { service.service } returns gattService
+
+        // 1. Pre-existing bonded client connects BEFORE FTMS finishes registering
+        bleServer.onConnectionStateChange(
+            device,
+            android.bluetooth.BluetoothGatt.GATT_SUCCESS,
+            android.bluetooth.BluetoothProfile.STATE_CONNECTED
+        )
+        verify(exactly = 0) { service.onConnected(device) }
+
+        // 2. FTMS finishes registering via onServiceAdded -> must backfill already-connected device
+        BleServer::class.java.getDeclaredField("currentlyRegisteringService").apply {
+            isAccessible = true
+            set(bleServer, service)
+        }
+        bleServer.onServiceAdded(android.bluetooth.BluetoothGatt.GATT_SUCCESS, gattService)
+
+        verify(exactly = 1) { service.onConnected(device) }
+    }
 }
 
 class FakeTimeProvider : TimeProvider {
