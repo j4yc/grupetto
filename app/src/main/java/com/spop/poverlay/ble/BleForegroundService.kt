@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -18,6 +17,10 @@ import com.spop.poverlay.ConfigurationRepository
 import com.spop.poverlay.GrupettoApplication
 import com.spop.poverlay.MainActivity
 import com.spop.poverlay.R
+import com.spop.poverlay.studio.MacTelemetryClient
+import com.spop.poverlay.studio.StudioDrawerOverlay
+import com.spop.poverlay.studio.StudioWorkoutEngine
+import com.spop.poverlay.util.LifecycleEnabledService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +31,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-class BleForegroundService : Service() {
+class BleForegroundService : LifecycleEnabledService() {
     companion object {
         private const val BleServiceId = 2033
         private const val BleNotificationChannelId = "grupetto_ble_service"
@@ -49,6 +52,10 @@ class BleForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var wakeLock: PowerManager.WakeLock? = null
     private var wakeLockRefreshJob: Job? = null
+    private var macTelemetryClient: MacTelemetryClient? = null
+    private var studioWorkoutEngine: StudioWorkoutEngine? = null
+    private var studioDrawerOverlay: StudioDrawerOverlay? = null
+    private var workoutTickJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -65,20 +72,64 @@ class BleForegroundService : Service() {
         acquireWakeLock()
         Timber.i("BLE foreground service started")
         startTransports()
+        startStudioDrawer()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         acquireWakeLock()
         startTransports()
+        startStudioDrawer()
         return START_STICKY
     }
 
     override fun onDestroy() {
         Timber.i("BLE foreground service stopping")
+        workoutTickJob?.cancel()
+        workoutTickJob = null
+        studioDrawerOverlay?.detach()
+        studioDrawerOverlay = null
+        macTelemetryClient?.stop()
+        macTelemetryClient = null
+        studioWorkoutEngine?.stopWorkout()
+        studioWorkoutEngine = null
         releaseWakeLock()
         serviceScope.cancel()
         (application as GrupettoApplication).bleServer.stop()
         super.onDestroy()
+    }
+
+    private fun startStudioDrawer() {
+        val app = application as GrupettoApplication
+        if (app.emulatedModel != null) return
+        if (studioDrawerOverlay == null) {
+            val prefs = getSharedPreferences(ConfigurationRepository.SharedPrefsName, MODE_PRIVATE)
+            val telemetry = MacTelemetryClient(serviceScope).also { it.start() }
+            val engine = StudioWorkoutEngine(
+                prefs = prefs,
+                onApplyErg = { watts -> app.sensorInterface.bikeControl?.localErg(watts) == true },
+                onReleaseManual = { app.sensorInterface.bikeControl?.localManual() },
+                onWorkoutTagChanged = { tag -> telemetry.postWorkoutTag(tag) }
+            )
+            val overlay = StudioDrawerOverlay(
+                context = this,
+                lifecycleOwner = this,
+                savedStateOwner = this,
+                sensorInterface = app.sensorInterface,
+                telemetryFlow = telemetry.telemetry,
+                engine = engine
+            )
+            macTelemetryClient = telemetry
+            studioWorkoutEngine = engine
+            studioDrawerOverlay = overlay
+            workoutTickJob?.cancel()
+            workoutTickJob = serviceScope.launch {
+                while (isActive) {
+                    delay(1000L)
+                    engine.tick(telemetry.telemetry.value)
+                }
+            }
+        }
+        studioDrawerOverlay?.attach()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
