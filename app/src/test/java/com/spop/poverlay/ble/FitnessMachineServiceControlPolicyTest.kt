@@ -8,21 +8,25 @@ import org.junit.Test
 class FitnessMachineServiceControlPolicyTest {
 
     @Test
-    fun `ble clients cannot change resistance or sim grade when allowBleControl is false`() {
-        assertEquals(0, FitnessMachineService.computeFtmsTargetFlags(canControl = true, allowBleControl = false))
+    fun `ble clients are blocked from BikeControl and silently ACKed as no-ops`() {
+        val expectedFlags = (1 shl 2) or (1 shl 3) or (1 shl 13)
+        assertEquals(expectedFlags, FitnessMachineService.computeFtmsTargetFlags(canControl = true, allowBleControl = false))
+        assertEquals(0, FitnessMachineService.computeFtmsTargetFlags(canControl = false, allowBleControl = false))
         assertFalse(FitnessMachineService.isFtmsControlAllowed(canControl = true, allowBleControl = false, client = "ble:AA:BB:CC"))
 
-        // Lifecycle opcodes still ACK cleanly (1 = Success) so Kinomap stays connected
+        // Lifecycle + Resistance (0x04) + ERG Power (0x05) + Simulation hill grade (0x11)
+        // all ACK 1 (Success) as silent no-ops so Kinomap stays connected without moving Bike+ motor.
         assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x00)))
         assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x01)))
         assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x07)))
         assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x08, 0x01)))
         assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x08, 0x02)))
+        assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x04, 0x90.toByte(), 0x01)))
+        assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x05, 0xAA.toByte(), 0x00)))
+        assertEquals(1, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x11, 0x00, 0x00, 0xF4.toByte(), 0x01, 0x28, 0x33)))
 
-        // Resistance (0x04), ERG Power (0x05), and Simulation hill grade (0x11) return 2 (OpCode Not Supported)
-        assertEquals(2, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x04, 0x90.toByte(), 0x01)))
-        assertEquals(2, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x05, 0xAA.toByte(), 0x00)))
-        assertEquals(2, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x11, 0x00, 0x00, 0xF4.toByte(), 0x01, 0x28, 0x33)))
+        // Unknown opcodes still return 2 (OpCode Not Supported)
+        assertEquals(2, FitnessMachineService.disallowedFtmsControlResult(byteArrayOf(0x99.toByte())))
     }
 
     @Test

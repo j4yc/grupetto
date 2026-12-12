@@ -77,8 +77,9 @@ class FitnessMachineService(
             FitnessMachineConstants.FeatureFlags.HeartRateMeasurementSupported
         }
 
-    // Advertise read-only FTMS target flags over BLE when allowBleControl is false so apps like
-    // Kinomap stream power/cadence/speed without overriding Bike+ resistance.
+    // Keep FTMS target flags advertised when Bike+ supports control so already-paired clients
+    // (like Kinomap's "Generic home trainer") recognize and connect cleanly; BLE control writes
+    // are safely ACKed as no-ops when allowBleControl is false.
     val targetFlags = computeFtmsTargetFlags(canControl, allowBleControl)
 
         val payload = byteArrayOf(
@@ -272,15 +273,22 @@ class FitnessMachineService(
 
     companion object {
         internal fun computeFtmsTargetFlags(canControl: Boolean, allowBleControl: Boolean): Int =
-            if (canControl && allowBleControl) (1 shl 2) or (1 shl 3) or (1 shl 13) else 0
+            if (canControl) (1 shl 2) or (1 shl 3) or (1 shl 13) else 0
 
         internal fun isFtmsControlAllowed(canControl: Boolean, allowBleControl: Boolean, client: String): Boolean =
             canControl && (allowBleControl || client.startsWith("dircon:"))
 
         internal fun disallowedFtmsControlResult(value: ByteArray): Int {
             val opcode = value.firstOrNull()?.toInt()?.and(255) ?: 0
-            return if (value.size == 1 && opcode in listOf(0, 1, 7) ||
-                value.size == 2 && opcode == 8 && value[1].toInt() in 1..2) 1 else 2
+            // Silently ACK (1 = Success) standard FTMS lifecycle + resistance/power/sim writes as no-ops
+            // so apps like Kinomap stay happily connected without ever moving the Bike+ resistance motor.
+            return when {
+                value.size == 1 && opcode in listOf(0, 1, 7) -> 1
+                value.size == 2 && opcode == 8 && value[1].toInt() in 1..2 -> 1
+                value.size == 3 && opcode in listOf(4, 5) -> 1
+                value.size == 7 && opcode == 0x11 -> 1
+                else -> 2
+            }
         }
     }
 }

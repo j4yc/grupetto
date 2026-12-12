@@ -1176,7 +1176,11 @@ class BleServer(
 
         if (status == BluetoothGatt.GATT_SUCCESS) {
             Timber.d("Service added ${service.uuid}")
-            registeredServices.add(currentlyRegisteringService!!)
+            val addedService = currentlyRegisteringService!!
+            registeredServices.add(addedService)
+            // Backfill devices that were already BLE-connected before this service finished registering
+            // (e.g. macOS staying connected across an app/service restart).
+            connectedDevices.forEach { addedService.onConnected(it) }
         } else {
             Timber.e("Failed to add service ${service.uuid}, status: $status")
         }
@@ -1336,6 +1340,10 @@ class BleServer(
                 if (isEnabled) {
                     val uuidSet = notificationSubscriptions.getOrPut(deviceAddress) { mutableSetOf() }
                     uuidSet.add(descriptor.characteristic.uuid)
+                    if (connectedDevices.add(device)) {
+                        logBleDebug("BLE backfilled connected device on CCCD write: $deviceAddress")
+                    }
+                    registeredServices.forEach { it.onConnected(device) }
                     logBleDebug("BLE CCCD enabled ch=${descriptor.characteristic.uuid} dev=$deviceAddress")
                 } else if (isDisabled) {
                     pendingNotifications.removeAll {
