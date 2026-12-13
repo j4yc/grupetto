@@ -50,7 +50,9 @@ class StudioWorkoutEngine(
     private val prefs: SharedPreferences? = null,
     private val onApplyErg: (Int) -> Boolean,
     private val onReleaseManual: () -> Unit,
-    private val onWorkoutTagChanged: (String) -> Unit = {}
+    private val onWorkoutTagChanged: (String) -> Unit = {},
+    private val onStartWorkoutMode: (StudioWorkoutMode, Int) -> Unit = { _, w -> onApplyErg(w) },
+    private val onTargetChanged: (Int, Boolean) -> Unit = { w, _ -> onApplyErg(w) }
 ) {
     private val _state = MutableStateFlow(loadProfileState(StudioRider.Jason))
     val state: StateFlow<StudioWorkoutState> = _state.asStateFlow()
@@ -119,7 +121,7 @@ class StudioWorkoutEngine(
         aboveCeilingConsecutiveSec = 0
         lastGuardrailStepAtSec = -999
         val w = cur.z2Watts.coerceIn(60, 450)
-        onApplyErg(w)
+        onStartWorkoutMode(StudioWorkoutMode.Zone2, w)
         onWorkoutTagChanged("cardio_z2")
         _state.value = cur.copy(
             mode = StudioWorkoutMode.Zone2,
@@ -148,7 +150,7 @@ class StudioWorkoutEngine(
         phaseIndex = 0
         phaseElapsedSec = 0
         val warmupW = cur.hiitRecoveryWatts.coerceIn(60, 200)
-        onApplyErg(warmupW)
+        onStartWorkoutMode(StudioWorkoutMode.Norwegian4x4, warmupW)
         onWorkoutTagChanged("hiit_vo2")
         _state.value = cur.copy(
             mode = StudioWorkoutMode.Norwegian4x4,
@@ -197,7 +199,7 @@ class StudioWorkoutEngine(
             }
             StudioWorkoutMode.Zone2 -> {
                 val nextW = (cur.targetWatts + delta).coerceIn(60, 400)
-                onApplyErg(nextW)
+                onTargetChanged(nextW, false)
                 val next = cur.copy(targetWatts = nextW, z2Watts = nextW, guardrailNotice = null)
                 _state.value = next
                 persistCurrentRider(next)
@@ -205,7 +207,7 @@ class StudioWorkoutEngine(
             StudioWorkoutMode.Norwegian4x4 -> {
                 val phase = phases.getOrNull(phaseIndex) ?: return
                 val nextW = (cur.targetWatts + delta).coerceIn(60, 500)
-                onApplyErg(nextW)
+                onTargetChanged(nextW, false)
                 val next = if (phase.isWork) {
                     cur.copy(targetWatts = nextW, hiitWorkWatts = nextW)
                 } else {
@@ -215,6 +217,13 @@ class StudioWorkoutEngine(
                 persistCurrentRider(next)
             }
         }
+    }
+
+    /** Session-only temporary target update from physical Peloton knob (never overwrites saved defaults). */
+    fun applySessionKnobNudge(newWatts: Int) {
+        val cur = _state.value
+        if (cur.mode == StudioWorkoutMode.Manual) return
+        _state.value = cur.copy(targetWatts = newWatts.coerceIn(50, 500))
     }
 
     fun nudgeHiitWorkWatts(delta: Int) {
@@ -273,7 +282,7 @@ class StudioWorkoutEngine(
                     nextTarget = (nextTarget - 5).coerceAtLeast(80)
                     lastGuardrailStepAtSec = totalSec
                     aboveCeilingConsecutiveSec = 0
-                    onApplyErg(nextTarget)
+                    onTargetChanged(nextTarget, false)
                     notice = if (overDfa) "LT1 guardrail −5W (α1)" else "HR guardrail −5W"
                 }
             } else {
@@ -303,7 +312,7 @@ class StudioWorkoutEngine(
         }
         val nextPhase = phases[phaseIndex]
         val nextW = if (nextPhase.isWork) cur.hiitWorkWatts else cur.hiitRecoveryWatts
-        onApplyErg(nextW)
+        onTargetChanged(nextW, true)
         _state.value = cur.copy(
             targetWatts = nextW,
             phaseLabel = nextPhase.label,

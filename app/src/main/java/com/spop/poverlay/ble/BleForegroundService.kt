@@ -19,8 +19,11 @@ import com.spop.poverlay.MainActivity
 import com.spop.poverlay.R
 import com.spop.poverlay.overlay.OverlayService
 import com.spop.poverlay.studio.MacTelemetryClient
+import com.spop.poverlay.studio.QuantizedErgController
 import com.spop.poverlay.studio.StudioDrawerOverlay
 import com.spop.poverlay.studio.StudioWorkoutEngine
+import android.os.SystemClock
+import kotlin.math.roundToInt
 import com.spop.poverlay.util.LifecycleEnabledService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,9 +57,11 @@ class BleForegroundService : LifecycleEnabledService() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wakeLockRefreshJob: Job? = null
     private var macTelemetryClient: MacTelemetryClient? = null
+    private var quantizedErgController: QuantizedErgController? = null
     private var studioWorkoutEngine: StudioWorkoutEngine? = null
     private var studioDrawerOverlay: StudioDrawerOverlay? = null
     private var workoutTickJob: Job? = null
+    private var ergTickJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -85,12 +90,16 @@ class BleForegroundService : LifecycleEnabledService() {
 
     override fun onDestroy() {
         Timber.i("BLE foreground service stopping")
+        ergTickJob?.cancel()
+        ergTickJob = null
         workoutTickJob?.cancel()
         workoutTickJob = null
         studioDrawerOverlay?.detach()
         studioDrawerOverlay = null
         macTelemetryClient?.stop()
         macTelemetryClient = null
+        quantizedErgController?.stop()
+        quantizedErgController = null
         studioWorkoutEngine?.stopWorkout()
         studioWorkoutEngine = null
         releaseWakeLock()
@@ -107,12 +116,38 @@ class BleForegroundService : LifecycleEnabledService() {
         if (studioDrawerOverlay == null) {
             val prefs = getSharedPreferences(ConfigurationRepository.SharedPrefsName, MODE_PRIVATE)
             val telemetry = MacTelemetryClient(serviceScope).also { it.start() }
+            var latestPowerW = 0f
+            var latestCadenceRpm = 0f
+            var latestResLevel = 0
+            serviceScope.launch { app.sensorInterface.power.collect { latestPowerW = it } }
+            serviceScope.launch { app.sensorInterface.cadence.collect { latestCadenceRpm = it } }
+            serviceScope.launch { app.sensorInterface.resistance.collect { latestResLevel = it.roundToInt() } }
+
+            var engineRef: StudioWorkoutEngine? = null
+            val ergController = QuantizedErgController(
+                prefs = prefs,
+                writeResistance = { level ->
+                    app.sensorInterface.bikeControl?.localResistance(level) == true
+                },
+                onReleaseManual = { app.sensorInterface.bikeControl?.localManual() },
+                onPhysicalKnobNudge = { nudgedW -> engineRef?.applySessionKnobNudge(nudgedW) }
+            )
             val engine = StudioWorkoutEngine(
                 prefs = prefs,
-                onApplyErg = { watts -> app.sensorInterface.bikeControl?.localErg(watts) == true },
-                onReleaseManual = { app.sensorInterface.bikeControl?.localManual() },
-                onWorkoutTagChanged = { tag -> telemetry.postWorkoutTag(tag) }
+                onApplyErg = { watts ->
+                    ergController.setTargetWatts(watts, latestResLevel, latestCadenceRpm, SystemClock.elapsedRealtime(), false)
+                    true
+                },
+                onReleaseManual = { ergController.stop() },
+                onWorkoutTagChanged = { tag -> telemetry.postWorkoutTag(tag) },
+                onStartWorkoutMode = { mode, watts ->
+                    ergController.start(mode, watts, SystemClock.elapsedRealtime())
+                },
+                onTargetChanged = { watts, isPhase ->
+                    ergController.setTargetWatts(watts, latestResLevel, latestCadenceRpm, SystemClock.elapsedRealtime(), isPhase)
+                }
             )
+            engineRef = engine
             val overlay = StudioDrawerOverlay(
                 context = this,
                 lifecycleOwner = this,
@@ -122,12 +157,20 @@ class BleForegroundService : LifecycleEnabledService() {
                 engine = engine
             )
             macTelemetryClient = telemetry
+            quantizedErgController = ergController
             studioWorkoutEngine = engine
             studioDrawerOverlay = overlay
-            var latestPowerW = 0f
-            serviceScope.launch {
-                app.sensorInterface.power.collect { latestPowerW = it }
+
+            // 4 Hz (250 ms) quantized feed-forward ERG loop
+            ergTickJob?.cancel()
+            ergTickJob = serviceScope.launch {
+                while (isActive) {
+                    delay(250L)
+                    ergController.tick(latestPowerW, latestCadenceRpm, latestResLevel, SystemClock.elapsedRealtime())
+                }
             }
+
+            // 1 Hz workout timer, rider auto-detection, and Z2 LT1 guardrail
             workoutTickJob?.cancel()
             workoutTickJob = serviceScope.launch {
                 while (isActive) {
